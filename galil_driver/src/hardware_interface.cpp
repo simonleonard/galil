@@ -58,7 +58,7 @@ namespace galil_driver {
     GSize BUFFER_LENGTH=32;
     GSize bytes_returned;
     char buffer[32];
-    std::string address("192.168.0.99");
+    std::string address("192.168.1.33");
     if( GOpen( address.c_str(), &connection ) == G_NO_ERROR ){
       RCLCPP_INFO(rclcpp::get_logger("GalilSystemHardwareInterface"), "Connection to Galil successful.");
     }
@@ -70,9 +70,9 @@ namespace galil_driver {
     // The BWH order:
     // This should be in on_init and search for joint.name instead
     // Likewise, gears should use URDF transmission
-    gears_m_2_cnt.push_back(1000.0*715.0);
-    gears_m_2_cnt.push_back(1000.0*1430.0);
-    gears_m_2_cnt.push_back(1000.0*-2000.0/1.27);
+    gears_m_2_cnt.push_back(1.0);
+    gears_m_2_cnt.push_back(1.0);
+    gears_m_2_cnt.push_back(1.0);
 
     RCLCPP_INFO(rclcpp::get_logger("GalilSystemHardwareInterface"), "Successfully configured!");
     return hardware_interface::CallbackReturn::SUCCESS;
@@ -156,7 +156,7 @@ namespace galil_driver {
 	  char channels[] = "ABCD";
 	  char command[1024]="";
 	  char buffer[1024];
-	  sprintf( command, "ST %c", channels[i]);
+	  sprintf( command, "PT 0,0,0,0" ); // turn off position tracking
 	  std::cout << command << std::endl;
 	  int error = GCommand(connection, command, buffer, BUFFER_LENGTH, &bytes_returned );
 	  if( error != G_NO_ERROR ){
@@ -215,6 +215,18 @@ namespace galil_driver {
 	}
 	if(key == info_.joints[i].name + "/" + hardware_interface::HW_IF_VELOCITY){
 	  hw_commands_velocity_[i] = 0.0;
+	  GSize BUFFER_LENGTH=1024;
+	  GSize bytes_returned;
+	  char channels[] = "ABCD";
+	  char command[1024]="";
+	  char buffer[1024];
+	  sprintf( command, "PT 1,1,1,1" );
+	  std::cout << command << std::endl;
+	  int error = GCommand(connection, command, buffer, BUFFER_LENGTH, &bytes_returned );
+	  if( error != G_NO_ERROR ){
+	    RCLCPP_ERROR( rclcpp::get_logger("GalilSystemHardwareInterface"),
+			  "Failed to send command: %s, error code %d", command, error);
+	  }
 	}
       }
     }
@@ -261,16 +273,18 @@ namespace galil_driver {
   }
   
   hardware_interface::return_type GalilSystemHardwareInterface::write(const rclcpp::Time& /*time*/,
-								      const rclcpp::Duration& /*period*/){
+								      const rclcpp::Duration& period){
 
     char command[1024]="";
     GSize BUFFER_LENGTH=1024;
     GSize bytes_returned;
     char buffer[1024];
+
+    std::cout << period.seconds() << std::endl;
     if( cmd_mode_ == 1 )
       { sprintf( command, "PA " ); }
     if( cmd_mode_ == 2 )
-      { sprintf( command, "JG " ); }
+      { sprintf( command, "PA " ); } // for position tracking mode
 
     for( std::size_t i=0; i<info_.joints.size(); i++ ){
 
@@ -285,11 +299,13 @@ namespace galil_driver {
 	  { sprintf( command, "%s%d%c", command, ((int)(hw_commands_position_[i]*gears_m_2_cnt[i])), separator ); }
       }
       if( cmd_mode_ == 2 ){
-	if( !isnan(hw_commands_velocity_[i]) && 0<strlen(command) )
-	  // JoG command
-	  { sprintf( command, "%s%d%c", command, ((int)(hw_commands_velocity_[i]*gears_m_2_cnt[i])), separator ); }
+	if( !isnan(hw_commands_velocity_[i]) && 0<strlen(command) ){
+	  // JoG command stinks so we use PT with incremental position
+	  hw_commands_position_[i] += period.seconds() * hw_commands_velocity_[i]*gears_m_2_cnt[i];
+	  sprintf( command, "%s%d%c", command, ((int)(hw_commands_position_[i]*gears_m_2_cnt[i])), separator );
+	}
       }
-
+      
     }
 
     // if 
@@ -297,16 +313,17 @@ namespace galil_driver {
       std::cout << command << std::endl;
       int error = GCommand(connection, command, buffer, BUFFER_LENGTH, &bytes_returned );
       if( error == G_NO_ERROR ){
-	error = GCommand(connection, "BG", buffer, BUFFER_LENGTH, &bytes_returned );
-	if( error == G_NO_ERROR ){}
-	else{
-	  RCLCPP_ERROR(rclcpp::get_logger("GalilSystemHardwareInterface"), "Failed to send command: %s error code %d",
-		       command, error);
-	  error = GCommand(connection, "TC1", buffer, BUFFER_LENGTH, &bytes_returned );
-	  RCLCPP_ERROR(rclcpp::get_logger("GalilSystemHardwareInterface"), "TC1: %s.", buffer);
-	  hardware_interface::return_type::ERROR;
+	if( cmd_mode_ == 1 ){
+	  error = GCommand(connection, "BG", buffer, BUFFER_LENGTH, &bytes_returned );
+	  if( error == G_NO_ERROR ){}
+	  else{
+	    RCLCPP_ERROR(rclcpp::get_logger("GalilSystemHardwareInterface"), "Failed to send command: %s error code %d",
+			 command, error);
+	    error = GCommand(connection, "TC1", buffer, BUFFER_LENGTH, &bytes_returned );
+	    RCLCPP_ERROR(rclcpp::get_logger("GalilSystemHardwareInterface"), "TC1: %s.", buffer);
+	    hardware_interface::return_type::ERROR;
+	  }
 	}
-	
       }
       else{
 	RCLCPP_ERROR(rclcpp::get_logger("GalilSystemHardwareInterface"), "Failed to send command: %s error code %d",

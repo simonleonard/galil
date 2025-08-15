@@ -13,14 +13,14 @@ def generate_launch_description():
 
     arg_jsp_gui = DeclareLaunchArgument(
         name='jsp_gui', 
-        default_value='true', 
+        default_value='false', 
         choices=['true', 'false'],
         description='Flag to enable joint_state_publisher_gui'
     )
     
     arg_rviz = DeclareLaunchArgument(
         name='rviz', 
-        default_value='true', 
+        default_value='false', 
         choices=['true', 'false'],
         description='Flag to enable rviz'
     )
